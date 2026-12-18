@@ -36,6 +36,31 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-001"
     local_embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
 
+    embedding_dim: int = 768
+    # Most texts per embedding request (the API's limit is 100).
+    embedding_batch_size: int = 100
+    # Gemini free-tier embedding quota, per project per minute. The 429 error names the token
+    # quota ("embed_content_free_tier_tokens, limit: 30000"); raise these on a paid tier.
+    embedding_tokens_per_minute: int = 30_000
+    embedding_requests_per_minute: int = 100
+    # Use only this share of the quota, leaving room for token-estimate error and chat queries.
+    embedding_quota_headroom: float = 0.85
+    # Length of the quota window in seconds (Gemini's quotas are per minute; tests shorten it).
+    embedding_quota_window_s: float = 60.0
+    # Consecutive rate-limit (429) responses tolerated before an indexing job gives up.
+    embedding_max_retries: int = 6
+
+    # Ingestion limits.
+    clone_timeout_s: int = 180
+    max_files: int = 2000
+    max_file_bytes: int = 500_000
+    chunk_max_bytes: int = 1500
+    # Line-window fallback for files tree-sitter can't parse.
+    fallback_window_lines: int = 60
+    fallback_overlap_lines: int = 10
+    # Indexing jobs that may run at the same time (free-tier quotas are per project).
+    max_concurrent_index_jobs: int = 1
+
     # Speech-to-text: local faster-whisper.
     whisper_model: str = "base.en"
     whisper_device: Literal["cpu", "cuda", "auto"] = "cpu"

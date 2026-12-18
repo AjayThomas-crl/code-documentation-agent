@@ -2,7 +2,7 @@
 
 Paste a public GitHub repository URL, then ask questions about its code in a chat, typed or by voice. Answers come from the repository's code and cite the file and line numbers they used. The app is read-only: it never changes code.
 
-> **Status:** Phase 0 (scaffolding). Indexing, chat and voice arrive in later phases. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
+> **Status:** Phase 1 (ingestion). Repositories can be indexed through the API; chat, the UI and voice arrive in later phases. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
 
 ## Stack
 
@@ -38,6 +38,25 @@ Then, in two terminals:
 ```bash
 make dev-backend    # http://localhost:8000  (API docs at /docs)
 make dev-frontend   # http://localhost:3000
+```
+
+## API (so far)
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/repos` `{"url": "https://github.com/owner/repo"}` | Start indexing. `202` for a new job; `200` with the existing record if that repo/branch is already indexed or indexing. |
+| `GET` | `/api/repos` | All indexed repositories, newest first. |
+| `GET` | `/api/repos/{id}` | Status, commit, file and chunk counts, skipped-file reasons, error. |
+| `GET` | `/api/repos/{id}/events` | Server-sent `progress` events: `queued → cloning → scanning → chunking → embedding → ready / failed`. |
+| `GET` | `/api/repos/{id}/file?path=&start=&end=` | Lines from a file in the indexed checkout, with a GitHub permalink. |
+| `DELETE` | `/api/repos/{id}` | Remove the checkout, vectors and record. |
+
+Try it:
+
+```bash
+curl -X POST localhost:8000/api/repos -H 'content-type: application/json' \
+  -d '{"url": "https://github.com/pallets/itsdangerous"}'
+curl -N localhost:8000/api/repos/<id>/events
 ```
 
 ## Checks
