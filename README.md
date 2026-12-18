@@ -38,12 +38,148 @@ make check          # backend lint + tests, frontend lint + typecheck + tests + 
 
 ## How it works
 
+### Architecture
+
+```mermaid
+flowchart LR
+    %% ---------------- Browser ----------------
+    subgraph FE["Frontend: Next.js 16 + TypeScript"]
+        direction TB
+        Home["Home page<br/>URL field with live parse<br/>indexed repo list"]
+        Progress["Indexing progress<br/>EventSource on /events"]
+        Chat["Chat panel<br/>fetch + SSE parser<br/>chat state reducer"]
+        Mic["Mic button<br/>MediaRecorder, 60 s cap"]
+        Viewer["Code viewer<br/>Shiki highlighting<br/>cited lines highlighted"]
+        Chips["Citation chips<br/>verified / adjusted / rejected"]
+        Chat --> Chips --> Viewer
+        Mic -- "text into question box" --> Chat
+    end
+
+    %% ---------------- API ----------------
+    subgraph API["Backend: FastAPI"]
+        direction TB
+        ReposAPI["/api/repos<br/>POST, GET, DELETE<br/>/events (SSE)<br/>/file?path&start&end"]
+        ChatAPI["/api/repos/{id}/chat (SSE)<br/>/threads/{thread_id}"]
+        STTAPI["/api/transcribe"]
+    end
+
+    %% ---------------- Indexing ----------------
+    subgraph IDX["Indexing pipeline (background asyncio task)"]
+        direction TB
+        Validate["Validate URL<br/>github.com/owner/repo[/tree/ref]"]
+        Clone["Shallow clone<br/>no credential prompts, symlinks as files, timeout"]
+        Scan["Scan files<br/>skip binaries, lockfiles, vendored and minified files<br/>size and file-count limits"]
+        Chunk["Chunk with tree-sitter<br/>whole definitions, exact 1-based line ranges<br/>scope + symbols; line-window fallback"]
+        Pace["Token-sized batches<br/>sliding-window limiter (30k tokens/min)<br/>split batch on 429"]
+        Embed["Embed<br/>gemini-embedding-001, 768 dims<br/>or local fastembed"]
+        Validate --> Clone --> Scan --> Chunk --> Pace --> Embed
+    end
+
+    %% ---------------- Agent ----------------
+    subgraph AGENT["Question answering: LangGraph"]
+        direction TB
+        AgentNode["agent node<br/>DeepSeek deepseek-flash<br/>fallback: Gemini Flash"]
+        Tools["tools node (read-only)<br/>search_code, read_file, grep, list_files<br/>numbered lines; records seen lines"]
+        Finalize["finalize node<br/>expand shorthand citations<br/>verify against checkout + seen lines"]
+        AgentNode -- "tool calls (max 6 rounds)" --> Tools
+        Tools -- "numbered code" --> AgentNode
+        AgentNode -- "answer with [path:Lx-Ly]" --> Finalize
+    end
+
+    %% ---------------- Retrieval ----------------
+    subgraph RET["Hybrid retrieval"]
+        direction TB
+        Dense["Dense search<br/>Chroma, cosine, query task type<br/>CODE_RETRIEVAL_QUERY"]
+        Sparse["Keyword search<br/>BM25 over identifier-aware tokens"]
+        RRF["Reciprocal rank fusion"]
+        Dense --> RRF
+        Sparse --> RRF
+    end
+
+    %% ---------------- Storage ----------------
+    subgraph STORE["Local storage: backend/data/"]
+        direction TB
+        Checkout[("repos/{id}<br/>shallow checkout")]
+        ChromaDB[("chroma/<br/>vectors + chunk text<br/>path, start_line, end_line")]
+        AppDB[("app.db (SQLite)<br/>indexing jobs<br/>embedding cache by content hash")]
+        ConvDB[("conversations.db (SQLite)<br/>LangGraph checkpoints<br/>threads + verified citations")]
+    end
+
+    %% ---------------- External services ----------------
+    GitHub(("GitHub"))
+    Gemini(("Gemini API<br/>embeddings + chat fallback"))
+    DeepSeek(("DeepSeek API<br/>chat"))
+    Whisper["faster-whisper (local)<br/>base.en, int8 on CPU"]
+
+    %% ---------------- Flows ----------------
+    Home -- "POST /api/repos" --> ReposAPI
+    Progress -- "GET /events" --> ReposAPI
+    Chat -- "POST /chat" --> ChatAPI
+    Viewer -- "GET /file" --> ReposAPI
+    Mic -- "POST audio" --> STTAPI
+
+    ReposAPI --> Validate
+    ReposAPI -. "progress events" .-> Progress
+    Clone --> GitHub
+    Clone --> Checkout
+    Embed <--> Gemini
+    Embed --> ChromaDB
+    Pace <--> AppDB
+    ReposAPI <--> AppDB
+    ReposAPI --> Checkout
+
+    ChatAPI --> AgentNode
+    AgentNode <--> DeepSeek
+    AgentNode -. "on error" .-> Gemini
+    Tools --> RRF
+    Dense --> ChromaDB
+    Sparse --> ChromaDB
+    Tools --> Checkout
+    Finalize --> Checkout
+    AGENT <--> ConvDB
+    ChatAPI -. "thread, tool_start, tool_end,<br/>token, answer, error" .-> Chat
+
+    STTAPI --> Whisper
 ```
-Browser (Next.js) ──REST + server-sent events──► FastAPI
-                                                   │
-  index:  shallow clone ─► filter files ─► tree-sitter chunks ─► embeddings ─► Chroma + BM25
-  ask:    LangGraph agent ⇄ read-only tools ─► answer ─► citation check ─► streamed to the UI
-  voice:  recording ─► faster-whisper ─► text in the question box
+
+### A question, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant FE as Chat panel
+    participant API as FastAPI /chat
+    participant G as LangGraph agent
+    participant T as Read-only tools
+    participant R as Hybrid retrieval
+    participant LLM as DeepSeek (Gemini fallback)
+    participant V as Citation verifier
+    participant CP as Checkpointer (SQLite)
+
+    U->>FE: Types or speaks a question
+    FE->>API: POST /api/repos/{id}/chat {message, thread_id?}
+    API->>CP: Load thread, re-add earlier verified citation lines to "seen"
+    API-->>FE: event: thread {thread_id}
+    loop Up to 6 tool rounds
+        G->>LLM: System prompt + history + numbered code so far
+        LLM-->>G: Tool calls
+        API-->>FE: event: tool_start {name, args}
+        G->>T: search_code / read_file / grep / list_files
+        T->>R: Dense + BM25, fused with RRF
+        T-->>G: Code with real line numbers (records seen lines)
+        API-->>FE: event: tool_end {summary}
+    end
+    G->>LLM: Write the answer
+    LLM-->>FE: event: token ... (streamed text)
+    G->>V: Answer with [path:Lx-Ly] markers
+    V->>V: File exists? Lines in range? Lines seen this turn or earlier in the thread?
+    V-->>G: verified / adjusted (narrowed) / rejected (with reason)
+    G->>CP: Save answer + citations
+    API-->>FE: event: answer {content, citations, rejected_citations}
+    U->>FE: Clicks a citation chip
+    FE->>API: GET /api/repos/{id}/file?path&start&end
+    API-->>FE: Lines + GitHub permalink, cited lines highlighted
 ```
 
 1. **Indexing:**
