@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     llm_fallback_model: str = "gemini-3.6-flash"
 
+    llm_temperature: float = 0.2
+    # Tool-calling rounds per question before the agent must answer with what it has.
+    agent_max_tool_rounds: int = 6
+
     # Embeddings: Gemini (free tier) or a local fastembed model.
     embedding_provider: Literal["gemini", "local"] = "gemini"
     embedding_model: str = "gemini-embedding-001"

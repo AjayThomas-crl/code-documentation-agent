@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import AsyncIterable
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -13,6 +12,7 @@ from pydantic import BaseModel
 from app.db import RepoRecord, RepoStatus
 from app.ingestion.filters import language_for
 from app.ingestion.github import InvalidRepoUrlError, RepoRef, parse_github_url
+from app.repo_files import resolve_repo_path
 from app.services import Services, get_services
 
 router = APIRouter(prefix="/repos", tags=["repos"])
@@ -155,19 +155,6 @@ async def repo_events(repo: RepoDep, services: ServicesDep) -> AsyncIterable[Ser
             yield ServerSentEvent(data=RepoOut.from_record(current), event="progress")
     finally:
         services.broker.unsubscribe(repo_id, queue)
-
-
-def resolve_repo_path(root: Path, rel_path: str) -> Path:
-    """Resolve a repo-relative path, refusing anything that escapes the repository root."""
-    if not rel_path or "\x00" in rel_path or rel_path.startswith(("/", "\\")):
-        raise ValueError("invalid path")
-    root = root.resolve()
-    candidate = (root / rel_path).resolve()
-    if not candidate.is_relative_to(root) or candidate == root:
-        raise ValueError("path escapes the repository")
-    if any(part == ".git" for part in candidate.relative_to(root).parts):
-        raise ValueError("invalid path")
-    return candidate
 
 
 @router.get("/{repo_id}/file")

@@ -5,7 +5,13 @@ import hashlib
 import math
 import shutil
 from pathlib import Path
+from typing import Any
 
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
+from app.agent.llm import ChatModels
 from app.ingestion.github import RepoRef
 from app.retrieval.keyword import tokenize
 
@@ -120,3 +126,41 @@ def make_local_cloner(source: Path, sha: str = FAKE_SHA):
         return sha
 
     return clone
+
+
+class ScriptedChatModel(BaseChatModel):
+    """Plays back scripted replies and records every call (whether tools were bound, messages).
+
+    Each script step is an AIMessage, a callable taking the messages and returning one, or an
+    exception to raise. `bind_tools` returns a copy that shares the script and the call log.
+    """
+
+    script: list[Any]
+    calls: list[dict[str, Any]]
+    tools_bound: bool = False
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools, **kwargs):  # type: ignore[override]
+        return self.model_copy(update={"tools_bound": True})
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        self.calls.append({"tools": self.tools_bound, "messages": list(messages)})
+        if not self.script:
+            raise AssertionError("scripted model ran out of replies")
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        reply = step(messages) if callable(step) else step
+        return ChatResult(generations=[ChatGeneration(message=reply.model_copy())])
+
+
+def scripted_models(*steps: Any) -> tuple[ChatModels, ScriptedChatModel]:
+    model = ScriptedChatModel(script=list(steps), calls=[])
+    return ChatModels(primary=model), model
+
+
+def tool_call(name: str, call_id: str = "call_1", **args: Any) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])

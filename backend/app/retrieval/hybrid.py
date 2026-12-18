@@ -47,6 +47,18 @@ class HybridRetriever:
                 self._keyword[repo_id] = index
         return index
 
+    def keyword_search(self, repo_id: str, query: str, k: int = 8) -> list[SearchHit]:
+        """BM25 only, for when query embeddings are unavailable (no key, rate limited...)."""
+        index = self._keyword_index(repo_id)
+        return [
+            SearchHit(index.chunks[cid], score, None, rank)
+            for rank, (cid, score) in enumerate(index.search(query, k), start=1)
+        ]
+
+    def indexed_paths(self, repo_id: str) -> list[str]:
+        """Sorted paths of every file that has at least one indexed chunk."""
+        return sorted({c.path for c in self._keyword_index(repo_id).chunks.values()})
+
     def invalidate(self, repo_id: str) -> None:
         with self._lock:
             self._keyword.pop(repo_id, None)
