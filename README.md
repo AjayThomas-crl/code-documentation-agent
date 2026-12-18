@@ -2,7 +2,7 @@
 
 Paste a public GitHub repository URL, then ask questions about its code in a chat, typed or by voice. Answers come from the repository's code and cite the file and line numbers they used. The app is read-only: it never changes code.
 
-> **Status:** Phase 2 (agent). Repositories can be indexed and questioned through the API; the UI and voice arrive in later phases. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
+> **Status:** Phase 3 (indexing UI). Repositories can be indexed from the web app with live progress and questioned through the API; the chat UI and voice arrive in later phases. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
 
 ## Stack
 
@@ -68,5 +68,5 @@ Answers cite code as `[path/to/file.py:L10-L24]`. Every citation is checked befo
 ## Checks
 
 ```bash
-make check          # backend lint + tests, frontend lint + typecheck + build (same as CI)
+make check          # backend lint + tests, frontend lint + typecheck + tests + build (same as CI)
 ```

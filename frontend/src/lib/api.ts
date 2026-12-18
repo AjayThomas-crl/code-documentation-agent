@@ -1,9 +1,32 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
-export type HealthResponse = {
-  status: string;
-  version: string;
-  providers: { deepseek: boolean; gemini: boolean };
+export type RepoStatus =
+  | "queued"
+  | "cloning"
+  | "scanning"
+  | "chunking"
+  | "embedding"
+  | "ready"
+  | "failed";
+
+export type Repo = {
+  id: string;
+  url: string;
+  owner: string;
+  name: string;
+  ref: string | null;
+  html_url: string;
+  commit_sha: string | null;
+  status: RepoStatus;
+  message: string;
+  processed: number;
+  total: number;
+  file_count: number;
+  chunk_count: number;
+  skipped: Record<string, number>;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export class ApiError extends Error {
@@ -17,20 +40,46 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, init);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new ApiError(0, `Can't reach the API at ${API_URL}. Start the backend with make dev-backend.`);
+  }
   if (!res.ok) {
-    let detail = res.statusText;
+    let detail = res.statusText || `Request failed (${res.status})`;
     try {
       const body = await res.json();
       if (typeof body?.detail === "string") detail = body.detail;
     } catch {
-      // Body was not JSON; keep the status text.
+      // Not JSON; keep the status text.
     }
     throw new ApiError(res.status, detail);
   }
-  return (await res.json()) as T;
+  return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  return request<HealthResponse>("/api/health", { signal, cache: "no-store" });
+export function listRepos(signal?: AbortSignal): Promise<Repo[]> {
+  return request<Repo[]>("/api/repos", { signal });
+}
+
+export function getRepo(id: string, signal?: AbortSignal): Promise<Repo> {
+  return request<Repo>(`/api/repos/${encodeURIComponent(id)}`, { signal });
+}
+
+export function createRepo(url: string): Promise<Repo> {
+  return request<Repo>("/api/repos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+}
+
+export function deleteRepo(id: string): Promise<void> {
+  return request<void>(`/api/repos/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function repoEventsUrl(id: string): string {
+  return `${API_URL}/api/repos/${encodeURIComponent(id)}/events`;
 }

@@ -133,7 +133,7 @@ class IndexingService:
         self._update(
             repo.id,
             status=RepoStatus.CHUNKING,
-            message="Splitting files into chunks",
+            message="Splitting files into searchable pieces",
             processed=0,
             total=total_files,
         )
@@ -155,7 +155,7 @@ class IndexingService:
         self._update(
             repo.id,
             status=RepoStatus.READY,
-            message=f"Indexed {total_files} files into {len(chunks)} chunks",
+            message=f"Indexed {total_files} files into {len(chunks)} searchable pieces",
             chunk_count=len(chunks),
             embedder=embedder.name,
             processed=len(chunks),
@@ -213,14 +213,14 @@ class IndexingService:
         )
 
         total = len(missing)
-        message = "Embedding chunks"
+        message = "Embedding code for search"
         if limiter and total:
             est_tokens = sum(estimate_tokens(c.embed_text()) for c in missing)
             minutes = est_tokens / limiter.max_tokens
             if minutes >= 1:
                 message += f" (about {math.ceil(minutes)} min at the embedding API's rate limit)"
         if cached:
-            message += f"; {cached} reused from cache"
+            message += f"; {cached} pieces reused from cache"
         self._update(
             repo_id, status=RepoStatus.EMBEDDING, message=message, processed=0, total=total
         )
