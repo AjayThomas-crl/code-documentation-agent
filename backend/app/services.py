@@ -14,6 +14,7 @@ from app.ingestion.progress import ProgressBroker
 from app.retrieval.embeddings import Embedder, create_embedder
 from app.retrieval.hybrid import HybridRetriever
 from app.retrieval.store import VectorStore
+from app.speech.stt import Transcriber, create_transcriber
 
 
 @dataclass
@@ -27,6 +28,7 @@ class Services:
     embedder_factory: Callable[[], Embedder]
     chat_models_factory: Callable[[], ChatModels]
     checkpointer: BaseCheckpointSaver
+    transcriber: Callable[[], Transcriber]
 
 
 def build_services(
@@ -35,6 +37,7 @@ def build_services(
     embedder_factory: Callable[[], Embedder] | None = None,
     cloner: Cloner | None = None,
     chat_models_factory: Callable[[], ChatModels] | None = None,
+    transcriber: Transcriber | None = None,
 ) -> Services:
     db = Database(settings.data_dir / "app.db")
     store = VectorStore(settings.data_dir / "chroma")
@@ -55,7 +58,20 @@ def build_services(
         embedder_factory=embedder_factory,
         chat_models_factory=chat_models_factory or (lambda: build_chat_models(settings)),
         checkpointer=checkpointer,
+        # One shared instance so the Whisper model loads once.
+        transcriber=_once(lambda: transcriber or create_transcriber(settings)),
     )
+
+
+def _once[T](factory: Callable[[], T]) -> Callable[[], T]:
+    cache: list[T] = []
+
+    def get() -> T:
+        if not cache:
+            cache.append(factory())
+        return cache[0]
+
+    return get
 
 
 def get_services(request: Request) -> Services:
