@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Backend runtime data (clones, vector store, SQLite) and secrets
+backend/data/
+backend/.env
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
