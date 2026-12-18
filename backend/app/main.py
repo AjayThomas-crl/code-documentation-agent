@@ -4,9 +4,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app import __version__
-from app.api import health, repos
+from app.agent.llm import ChatModels
+from app.api import chat, health, repos
 from app.config import Settings, get_settings
 from app.ingestion.pipeline import Cloner
 from app.retrieval.embeddings import Embedder
@@ -20,22 +22,32 @@ def create_app(
     *,
     embedder_factory: Callable[[], Embedder] | None = None,
     cloner: Cloner | None = None,
+    chat_models_factory: Callable[[], ChatModels] | None = None,
 ) -> FastAPI:
-    """Build the app. Tests inject a fake embedder and cloner so nothing touches the network."""
+    """Build the app. Tests inject fake embedder, cloner and chat models: no network calls."""
     settings = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        services = build_services(settings, embedder_factory=embedder_factory, cloner=cloner)
-        interrupted = services.db.fail_interrupted_jobs()
-        if interrupted:
-            log.warning("marked %d interrupted indexing job(s) as failed", interrupted)
-        app.state.services = services
-        try:
-            yield
-        finally:
-            await services.indexer.shutdown()
+        async with AsyncSqliteSaver.from_conn_string(
+            str(settings.data_dir / "conversations.db")
+        ) as checkpointer:
+            services = build_services(
+                settings,
+                checkpointer,
+                embedder_factory=embedder_factory,
+                cloner=cloner,
+                chat_models_factory=chat_models_factory,
+            )
+            interrupted = services.db.fail_interrupted_jobs()
+            if interrupted:
+                log.warning("marked %d interrupted indexing job(s) as failed", interrupted)
+            app.state.services = services
+            try:
+                yield
+            finally:
+                await services.indexer.shutdown()
 
     app = FastAPI(title="Code Documentation Agent", version=__version__, lifespan=lifespan)
     app.add_middleware(
@@ -46,6 +58,7 @@ def create_app(
     )
     app.include_router(health.router, prefix="/api")
     app.include_router(repos.router, prefix="/api")
+    app.include_router(chat.router, prefix="/api")
     return app
 
 
