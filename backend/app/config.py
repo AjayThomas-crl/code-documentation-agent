@@ -36,6 +36,22 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-001"
     local_embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
 
+    embedding_dim: int = 768
+    embedding_batch_size: int = 100
+    # How many times to wait and retry an embedding batch after a rate-limit (429) response.
+    embedding_max_retries: int = 6
+
+    # Ingestion limits.
+    clone_timeout_s: int = 180
+    max_files: int = 2000
+    max_file_bytes: int = 500_000
+    chunk_max_bytes: int = 1500
+    # Line-window fallback for files tree-sitter can't parse.
+    fallback_window_lines: int = 60
+    fallback_overlap_lines: int = 10
+    # Indexing jobs that may run at the same time (free-tier quotas are per project).
+    max_concurrent_index_jobs: int = 1
+
     # Speech-to-text: local faster-whisper.
     whisper_model: str = "base.en"
     whisper_device: Literal["cpu", "cuda", "auto"] = "cpu"
