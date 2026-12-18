@@ -1,28 +1,26 @@
-import { BackendStatus } from "@/components/backend-status";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { RepoList } from "@/components/repo-list";
+import { RepoUrlForm } from "@/components/repo-url-form";
+import { SiteHeader } from "@/components/site-header";
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-6 px-4 py-16">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Code Documentation Agent</h1>
-        <p className="text-muted-foreground">
-          Paste a public GitHub repository and ask questions about its code. Every answer cites
-          the files and lines it came from.
-        </p>
-      </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>Setup check</CardTitle>
-          <CardDescription>
-            Repository indexing and chat arrive in later phases. For now this confirms the
-            frontend can reach the API.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <BackendStatus />
-        </CardContent>
-      </Card>
-    </main>
+    <>
+      <SiteHeader />
+      <main className="mx-auto w-full max-w-3xl flex-1 space-y-14 px-4 py-12 sm:px-6 sm:py-16">
+        <section className="space-y-8">
+          <div className="space-y-4">
+            <h1 className="max-w-[18ch] text-4xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-[3.25rem]">
+              Ask a codebase how it works.
+            </h1>
+            <p className="max-w-[60ch] text-lg leading-relaxed text-muted-foreground">
+              Point it at a public GitHub repository. Once it&apos;s indexed, ask questions in plain language and
+              every answer links to the files and lines it came from.
+            </p>
+          </div>
+          <RepoUrlForm />
+        </section>
+        <RepoList />
+      </main>
+    </>
   );
 }
