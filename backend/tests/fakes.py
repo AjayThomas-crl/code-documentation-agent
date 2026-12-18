@@ -17,6 +17,7 @@ class FakeEmbedder:
     """Hashed bag-of-words vectors: texts sharing identifiers end up close together."""
 
     name = "fake:bow:64"
+    limits = None  # no quota: no pacing
 
     def __init__(self) -> None:
         self.document_calls = 0

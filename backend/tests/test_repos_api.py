@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.ingestion.github import CloneError, RepoRef
 from app.main import create_app
-from app.retrieval.embeddings import RateLimitedError
+from app.retrieval.embeddings import QuotaLimits, RateLimitedError
 from tests.fakes import FAKE_SHA, FakeEmbedder, make_local_cloner
 
 URL = "https://github.com/acme/sample"
@@ -243,3 +243,56 @@ def test_missing_gemini_key_fails_fast(settings: Settings, sample_repo: Path) ->
     assert final["status"] == "failed"
     assert "GEMINI_API_KEY" in final["error"]
     assert final["commit_sha"] is None  # never got as far as cloning
+
+
+class QuotaEnforcingEmbedder(FakeEmbedder):
+    """Behaves like Gemini's free tier: 429 when a window's token budget would be exceeded."""
+
+    def __init__(self, tokens_per_window: int, window_s: float, max_texts: int | None = None):
+        super().__init__()
+        self.limits = QuotaLimits(tokens_per_minute=tokens_per_window, requests_per_minute=1000)
+        self._budget = tokens_per_window
+        self._window_s = window_s
+        self._max_texts = max_texts
+        self._sent: list[tuple[float, int]] = []
+        self.rejections = 0
+        self.batch_sizes: list[int] = []
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        now = time.monotonic()
+        self._sent = [(t, n) for t, n in self._sent if t > now - self._window_s]
+        cost = sum(len(t) // 3 for t in texts)  # the "real" tokenizer
+        too_many = self._max_texts is not None and len(texts) > self._max_texts
+        if too_many or sum(n for _, n in self._sent) + cost > self._budget:
+            self.rejections += 1
+            raise RateLimitedError("quota", retry_after=0.05)
+        self._sent.append((now, cost))
+        self.batch_sizes.append(len(texts))
+        return super().embed_documents(texts)
+
+
+def test_embedding_is_paced_under_the_quota(settings: Settings, sample_repo: Path) -> None:
+    # A budget so small that the sample repo needs several windows' worth of quota.
+    settings = settings.model_copy(
+        update={"embedding_quota_window_s": 0.3, "embedding_quota_headroom": 0.9}
+    )
+    embedder = QuotaEnforcingEmbedder(tokens_per_window=400, window_s=0.3)
+    with make_client(settings, embedder, make_local_cloner(sample_repo)) as client:
+        repo = client.post("/api/repos", json={"url": URL}).json()
+        final = wait_for_terminal(client, repo["id"], timeout=30)
+
+    assert final["status"] == "ready", final["error"]
+    assert embedder.rejections == 0  # pacing kept every request under the quota
+    assert len(embedder.batch_sizes) > 1
+
+
+def test_rejected_batches_are_split_and_retried(settings: Settings, sample_repo: Path) -> None:
+    # The provider rejects any request with more than 2 texts, whatever our estimate says.
+    embedder = QuotaEnforcingEmbedder(tokens_per_window=10**9, window_s=1, max_texts=2)
+    with make_client(settings, embedder, make_local_cloner(sample_repo)) as client:
+        repo = client.post("/api/repos", json={"url": URL}).json()
+        final = wait_for_terminal(client, repo["id"], timeout=30)
+
+    assert final["status"] == "ready", final["error"]
+    assert embedder.rejections >= 1
+    assert max(embedder.batch_sizes) <= 2

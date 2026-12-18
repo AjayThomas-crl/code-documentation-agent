@@ -8,7 +8,9 @@ is saved to SQLite and published to SSE subscribers.
 import asyncio
 import contextlib
 import logging
+import math
 import shutil
+from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from app.ingestion.github import CloneError, RepoRef, shallow_clone
 from app.ingestion.progress import ProgressBroker
 from app.retrieval.embeddings import Embedder, EmbeddingError, RateLimitedError
 from app.retrieval.hybrid import HybridRetriever
+from app.retrieval.ratelimit import SlidingWindowLimiter, batch_by_tokens, estimate_tokens
 from app.retrieval.store import VectorStore
 
 log = logging.getLogger(__name__)
@@ -51,6 +54,7 @@ class IndexingService:
         self._cloner = cloner
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._slots = asyncio.Semaphore(settings.max_concurrent_index_jobs)
+        self._limiters: dict[str, SlidingWindowLimiter] = {}
 
     def repo_dir(self, repo_id: str) -> Path:
         return self.settings.data_dir / "repos" / repo_id
@@ -172,55 +176,99 @@ class IndexingService:
             )
         return out
 
+    def _limiter_for(self, embedder: Embedder) -> SlidingWindowLimiter | None:
+        """One limiter per embedding model, shared by all jobs (quotas are per project)."""
+        limits = getattr(embedder, "limits", None)
+        if limits is None:
+            return None
+        limiter = self._limiters.get(embedder.name)
+        if limiter is None:
+            headroom = self.settings.embedding_quota_headroom
+            limiter = SlidingWindowLimiter(
+                max_tokens=max(1, int(limits.tokens_per_minute * headroom)),
+                max_requests=max(1, int(limits.requests_per_minute * headroom)),
+                window_s=self.settings.embedding_quota_window_s,
+            )
+            self._limiters[embedder.name] = limiter
+        return limiter
+
     async def _embed(
         self, repo_id: str, embedder: Embedder, chunks: list[Chunk]
     ) -> list[list[float]]:
         s = self.settings
         hashes = [c.content_hash for c in chunks]
         vectors = await asyncio.to_thread(self.db.cached_vectors, embedder.name, list(set(hashes)))
-        missing = [c for c in {h: c for h, c in zip(hashes, chunks, strict=True)}.values()
-                   if c.content_hash not in vectors]  # fmt: skip
-        cached = len(set(hashes)) - len(missing)
+        unique = {h: c for h, c in zip(hashes, chunks, strict=True)}
+        missing = [c for h, c in unique.items() if h not in vectors]
+        cached = len(unique) - len(missing)
+
+        limiter = self._limiter_for(embedder)
+        # Keep each request to about a third of the per-minute budget so pacing is smooth and
+        # progress moves several times a minute.
+        per_request = max(1, limiter.max_tokens // 3) if limiter else 10**9
+        queue = deque(
+            batch_by_tokens(
+                missing, Chunk.embed_text, max_tokens=per_request, max_items=s.embedding_batch_size
+            )
+        )
 
         total = len(missing)
+        message = "Embedding chunks"
+        if limiter and total:
+            est_tokens = sum(estimate_tokens(c.embed_text()) for c in missing)
+            minutes = est_tokens / limiter.max_tokens
+            if minutes >= 1:
+                message += f" (about {math.ceil(minutes)} min at the embedding API's rate limit)"
+        if cached:
+            message += f"; {cached} reused from cache"
         self._update(
-            repo_id,
-            status=RepoStatus.EMBEDDING,
-            message=f"Embedding chunks ({cached} reused from cache)"
-            if cached
-            else "Embedding chunks",
-            processed=0,
-            total=total,
+            repo_id, status=RepoStatus.EMBEDDING, message=message, processed=0, total=total
         )
-        done = 0
-        for i in range(0, total, s.embedding_batch_size):
-            batch = missing[i : i + s.embedding_batch_size]
-            new = await self._embed_batch(repo_id, embedder, batch, done, total)
-            vectors.update(new)
-            await asyncio.to_thread(self.db.cache_vectors, embedder.name, new)
-            done += len(batch)
-            self._update(repo_id, processed=done, message="Embedding chunks")
-        return [vectors[h] for h in hashes]
 
-    async def _embed_batch(
-        self, repo_id: str, embedder: Embedder, batch: list[Chunk], done: int, total: int
-    ) -> dict[str, list[float]]:
-        texts = [c.embed_text() for c in batch]
-        for attempt in range(self.settings.embedding_max_retries + 1):
+        done = 0
+        failures = 0
+
+        def on_wait(seconds: float) -> None:
+            self._update(
+                repo_id,
+                message=f"Waiting {math.ceil(seconds)}s for the embedding API's per-minute quota"
+                f" ({done}/{total} done)",
+            )
+
+        while queue:
+            batch = queue.popleft()
+            texts = [c.embed_text() for c in batch]
+            if limiter:
+                await limiter.acquire(sum(estimate_tokens(t) for t in texts), on_wait=on_wait)
             try:
                 result = await asyncio.to_thread(embedder.embed_documents, texts)
-                return {c.content_hash: v for c, v in zip(batch, result, strict=True)}
             except RateLimitedError as exc:
-                if attempt == self.settings.embedding_max_retries:
+                failures += 1
+                if failures > s.embedding_max_retries:
                     raise IndexingError(
                         "The embedding provider kept rate-limiting requests. Try again later, or"
                         " set EMBEDDING_PROVIDER=local to embed on this machine."
                     ) from exc
-                wait = exc.retry_after or min(60.0, 2.0 * 2**attempt)
-                self._update(
-                    repo_id,
-                    message=f"Rate limited by the embedding API, retrying in {int(wait)}s"
-                    f" ({done}/{total} done)",
-                )
-                await asyncio.sleep(wait)
-        raise AssertionError("unreachable")
+                wait = exc.retry_after or min(60.0, 2.0 * 2 ** (failures - 1))
+                # Retry smaller: if our token estimate was off, the halves fit where the whole
+                # batch didn't. Resending an over-quota batch unchanged can never succeed.
+                if len(batch) > 1:
+                    mid = len(batch) // 2
+                    queue.appendleft(batch[mid:])
+                    queue.appendleft(batch[:mid])
+                else:
+                    queue.appendleft(batch)
+                if limiter:
+                    limiter.block_for(wait)  # the next acquire() waits and reports it
+                else:
+                    on_wait(wait)
+                    await asyncio.sleep(wait)
+                continue
+
+            failures = 0
+            new = {c.content_hash: v for c, v in zip(batch, result, strict=True)}
+            vectors.update(new)
+            await asyncio.to_thread(self.db.cache_vectors, embedder.name, new)
+            done += len(batch)
+            self._update(repo_id, processed=done, message=message)
+        return [vectors[h] for h in hashes]

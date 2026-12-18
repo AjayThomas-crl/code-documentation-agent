@@ -19,8 +19,9 @@ from app.ingestion.filters import DOC_LANGUAGES, SourceFile
 
 log = logging.getLogger(__name__)
 
-# Characters of chunk text sent to the embedding model (gemini-embedding-001 accepts ~2k tokens).
-EMBED_TEXT_MAX_CHARS = 6000
+# Characters of chunk text sent to the embedding model. gemini-embedding-001 accepts 2,048 input
+# tokens and dense code runs ~3 characters per token, so 5,000 characters stays under the limit.
+EMBED_TEXT_MAX_CHARS = 5000
 
 
 @dataclass(frozen=True)

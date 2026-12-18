@@ -1,11 +1,12 @@
 """Embedding providers.
 
-Embedders are synchronous; the indexing pipeline calls them from a worker thread and handles
-rate-limit waits itself, so progress can be reported while it waits.
+Embedders are synchronous; the indexing pipeline calls them from a worker thread. Providers with a
+quota advertise it through `limits`, and the pipeline paces requests to stay under it.
 """
 
 import math
 import re
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.config import Settings
@@ -29,9 +30,20 @@ class Embedder(Protocol):
         """Identifies the vector space. Vectors from embedders with different names don't mix."""
         ...
 
+    @property
+    def limits(self) -> "QuotaLimits | None":
+        """Per-minute quota to pace requests against, or None for unlimited (local) embedders."""
+        ...
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
 
     def embed_query(self, text: str) -> list[float]: ...
+
+
+@dataclass(frozen=True)
+class QuotaLimits:
+    tokens_per_minute: int
+    requests_per_minute: int
 
 
 def normalize(vec: list[float]) -> list[float]:
@@ -50,16 +62,27 @@ class GeminiEmbedder:
     truncated to `dim` dimensions (Matryoshka) and re-normalized, as the docs require below 3072.
     """
 
-    def __init__(self, api_key: str, model: str = "gemini-embedding-001", dim: int = 768) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-embedding-001",
+        dim: int = 768,
+        limits: QuotaLimits | None = None,
+    ) -> None:
         from google import genai
 
         self._client = genai.Client(api_key=api_key)
         self._model = model
         self._dim = dim
+        self._limits = limits
 
     @property
     def name(self) -> str:
         return f"gemini:{self._model}:{self._dim}"
+
+    @property
+    def limits(self) -> QuotaLimits | None:
+        return self._limits
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return self._embed(texts, "RETRIEVAL_DOCUMENT")
@@ -112,6 +135,10 @@ class LocalEmbedder:
     def name(self) -> str:
         return f"local:{self._model_name}"
 
+    @property
+    def limits(self) -> QuotaLimits | None:
+        return None
+
     def _load(self):
         if self._model is None:
             from fastembed import TextEmbedding
@@ -137,4 +164,8 @@ def create_embedder(settings: Settings) -> Embedder:
         api_key=settings.gemini_api_key.get_secret_value(),
         model=settings.embedding_model,
         dim=settings.embedding_dim,
+        limits=QuotaLimits(
+            tokens_per_minute=settings.embedding_tokens_per_minute,
+            requests_per_minute=settings.embedding_requests_per_minute,
+        ),
     )

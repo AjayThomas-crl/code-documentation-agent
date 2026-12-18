@@ -37,8 +37,17 @@ class Settings(BaseSettings):
     local_embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
 
     embedding_dim: int = 768
+    # Most texts per embedding request (the API's limit is 100).
     embedding_batch_size: int = 100
-    # How many times to wait and retry an embedding batch after a rate-limit (429) response.
+    # Gemini free-tier embedding quota, per project per minute. The 429 error names the token
+    # quota ("embed_content_free_tier_tokens, limit: 30000"); raise these on a paid tier.
+    embedding_tokens_per_minute: int = 30_000
+    embedding_requests_per_minute: int = 100
+    # Use only this share of the quota, leaving room for token-estimate error and chat queries.
+    embedding_quota_headroom: float = 0.85
+    # Length of the quota window in seconds (Gemini's quotas are per minute; tests shorten it).
+    embedding_quota_window_s: float = 60.0
+    # Consecutive rate-limit (429) responses tolerated before an indexing job gives up.
     embedding_max_retries: int = 6
 
     # Ingestion limits.
