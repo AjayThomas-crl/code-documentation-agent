@@ -2,7 +2,7 @@
 
 Paste a public GitHub repository URL, then ask questions about its code in a chat, typed or by voice. Answers come from the repository's code and cite the file and line numbers they used. The app is read-only: it never changes code.
 
-> **Status:** Phase 3 (indexing UI). Repositories can be indexed from the web app with live progress and questioned through the API; the chat UI and voice arrive in later phases. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
+> **Status:** Phase 4 (chat UI). Index a repository and ask questions about it in the web app, with streamed answers and clickable citations that open the cited lines. Voice input arrives in Phase 5. The full README (design choices, trade-offs, what I'd improve) comes in Phase 6.
 
 ## Stack
 

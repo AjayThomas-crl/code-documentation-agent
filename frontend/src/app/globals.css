@@ -136,3 +136,30 @@
     @apply font-sans;
   }
 }
+/* Typography for assistant answers rendered from Markdown. */
+@layer components {
+  .answer {
+    @apply max-w-[72ch] space-y-3 leading-7;
+  }
+  .answer h1,
+  .answer h2,
+  .answer h3 {
+    @apply pt-2 font-semibold tracking-tight;
+  }
+  .answer h1 { @apply text-xl; }
+  .answer h2 { @apply text-lg; }
+  .answer h3 { @apply text-base; }
+  .answer ul { @apply list-disc space-y-1 pl-6; }
+  .answer ol { @apply list-decimal space-y-1 pl-6; }
+  .answer li > p { @apply inline; }
+  .answer a:not([data-chip]) { @apply text-[var(--link)] underline underline-offset-4; }
+  .answer :not(pre) > code {
+    @apply rounded bg-secondary px-1 py-0.5 font-mono text-[0.85em];
+  }
+  .answer pre {
+    @apply overflow-x-auto rounded-lg border border-border bg-card p-3 font-mono text-[0.8rem] leading-6;
+  }
+  .answer blockquote { @apply border-l-2 border-border pl-3 text-muted-foreground; }
+  .answer table { @apply w-full border-collapse text-sm; }
+  .answer th, .answer td { @apply border border-border px-2 py-1 text-left; }
+}

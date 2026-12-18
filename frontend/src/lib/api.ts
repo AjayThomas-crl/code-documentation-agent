@@ -83,3 +83,41 @@ export function deleteRepo(id: string): Promise<void> {
 export function repoEventsUrl(id: string): string {
   return `${API_URL}/api/repos/${encodeURIComponent(id)}/events`;
 }
+
+export type FileSnippet = {
+  path: string;
+  language: string;
+  start_line: number;
+  end_line: number;
+  total_lines: number;
+  lines: string[];
+  github_url: string | null;
+};
+
+export function getFile(
+  id: string,
+  path: string,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<FileSnippet> {
+  const q = new URLSearchParams({ path, start: String(start), end: String(end) });
+  return request<FileSnippet>(`/api/repos/${encodeURIComponent(id)}/file?${q}`, { signal });
+}
+
+export type ThreadMessage = {
+  role: "user" | "assistant";
+  content: string;
+  citations: import("@/lib/chat").Citation[];
+  rejected_citations: import("@/lib/chat").RejectedCitation[];
+};
+
+export function getThread(
+  id: string,
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<{ thread_id: string; messages: ThreadMessage[] }> {
+  return request(`/api/repos/${encodeURIComponent(id)}/threads/${encodeURIComponent(threadId)}`, {
+    signal,
+  });
+}
