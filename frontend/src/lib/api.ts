@@ -121,3 +121,11 @@ export function getThread(
     signal,
   });
 }
+
+export async function transcribe(audio: Blob): Promise<string> {
+  const form = new FormData();
+  const ext = audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm";
+  form.append("audio", audio, `question.${ext}`);
+  const { text } = await request<{ text: string }>("/api/transcribe", { method: "POST", body: form });
+  return text;
+}
