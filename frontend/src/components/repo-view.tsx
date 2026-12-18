@@ -5,11 +5,13 @@ import Link from "next/link";
 import { use } from "react";
 
 import { IndexingProgress } from "@/components/indexing-progress";
+import { RepoWorkspace } from "@/components/repo-workspace";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRepo } from "@/hooks/use-repo";
 import type { Repo } from "@/lib/api";
 import { describeSkipped } from "@/lib/progress";
+import { cn } from "@/lib/utils";
 
 export function RepoView({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -41,21 +43,33 @@ export function RepoView({ params }: { params: Promise<{ id: string }> }) {
   }
 
   const { repo, lastStage } = state;
+  if (repo.status === "ready") {
+    return (
+      <Shell wide>
+        <div className="max-w-3xl space-y-2">
+          <RepoHeader repo={repo} />
+          <ReadySummary repo={repo} />
+        </div>
+        <RepoWorkspace repo={repo} />
+      </Shell>
+    );
+  }
   return (
     <Shell>
       <RepoHeader repo={repo} />
-      {repo.status === "ready" ? (
-        <ReadySummary repo={repo} />
-      ) : (
-        <IndexingProgress repo={repo} lastStage={lastStage} onRetried={reload} />
-      )}
+      <IndexingProgress repo={repo} lastStage={lastStage} onRetried={reload} />
     </Shell>
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 space-y-8 px-4 py-10 sm:px-6">
+    <main
+      className={cn(
+        "mx-auto w-full flex-1 space-y-8 px-4 pt-10 sm:px-6",
+        wide ? "max-w-6xl" : "max-w-3xl pb-10",
+      )}
+    >
       <Link
         href="/"
         className="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
@@ -99,15 +113,10 @@ function RepoHeader({ repo }: { repo: Repo }) {
 function ReadySummary({ repo }: { repo: Repo }) {
   const skipped = describeSkipped(repo.skipped);
   return (
-    <section className="space-y-4">
-      <p className="text-lg">
-        Indexed {repo.file_count.toLocaleString()} files into {repo.chunk_count.toLocaleString()} searchable
-        pieces. {skipped}
-      </p>
-      <div className="rounded-xl border border-dashed border-border p-6 text-muted-foreground">
-        This repository is ready for questions. The chat panel is added in the next build phase.
-      </div>
-    </section>
+    <p className="text-sm text-muted-foreground">
+      Indexed {repo.file_count.toLocaleString()} files into {repo.chunk_count.toLocaleString()} searchable
+      pieces. {skipped}
+    </p>
   );
 }
 
